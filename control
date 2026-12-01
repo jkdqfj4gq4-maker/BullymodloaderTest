@@ -1,0 +1,8 @@
+Package: com.kindmops.bullyfileprobe
+Name: BullyFileProbe
+Version: 0.1
+Architecture: iphoneos-arm
+Description: recon probe
+Maintainer: kindmops
+Author: kindmops
+Section: Tweaks
