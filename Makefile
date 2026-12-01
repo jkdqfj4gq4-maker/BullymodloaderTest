@@ -1,8 +1,13 @@
-SDK   := $(shell xcrun --sdk iphoneos --show-sdk-path)
-CC    := xcrun -sdk iphoneos clang
-FLAGS := -arch arm64 -dynamiclib -isysroot $(SDK) -miphoneos-version-min=13.0 \
-         -framework Foundation -framework CoreFoundation -fobjc-arc
+ARCHS = arm64
+TARGET = iphone:clang:latest:13.0
+THEOS_DEVICE_IP =
 
-all:
-	$(CC) $(FLAGS) file_probe.m fishhook.c -o file_probe.dylib
-	ldid -S file_probe.dylib
+include $(THEOS)/makefiles/common.mk
+
+LIBRARY_NAME = file_probe
+
+file_probe_FILES = file_probe.m fishhook.c
+file_probe_CFLAGS = -fobjc-arc
+file_probe_FRAMEWORKS = Foundation CoreFoundation
+
+include $(THEOS_MAKE_PATH)/library.mk
