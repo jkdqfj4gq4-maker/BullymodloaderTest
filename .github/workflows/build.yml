@@ -19,12 +19,25 @@ jobs:
       - name: Build
         run: |
           make clean
-          make
+          make FINALPACKAGE=1
 
-      - name: Extract dylib
+      - name: Collect dylib
         run: |
-          mkdir -p output
-          find .theos -name "*.dylib" -exec cp {} output/ \;
+          set -e
+          find .theos -name "*.dylib" -exec ls -l {} \;
+          BUILT=$(find .theos/obj -maxdepth 2 -name file_probe.dylib -not -path "*/arm64/*" | head -1)
+          [ -n "$BUILT" ] || BUILT=$(find .theos -name file_probe.dylib | head -1)
+          echo "using: $BUILT"
+          mkdir -p output/asbuilt output/clean
+          cp "$BUILT" output/asbuilt/file_probe.dylib
+          cp "$BUILT" output/clean/file_probe.dylib
+          codesign --remove-signature output/clean/file_probe.dylib || true
+          for f in output/asbuilt/file_probe.dylib output/clean/file_probe.dylib; do
+            echo "=== $f"
+            file "$f"
+            lipo -info "$f"
+            otool -l "$f" | grep -E "LC_ID_DYLIB|LC_CODE_SIGNATURE|LC_DYLD_CHAINED_FIXUPS|LC_BUILD_VERSION|minos|^ +name " || true
+          done
 
       - name: Upload dylib artifact
         uses: actions/upload-artifact@v4
