@@ -1,5 +1,7 @@
-// bully_redirect v3 (saved as file_probe.m) - iOS arm64, ObjC + fishhook
+// bully_redirect v3.1 (saved as file_probe.m) - iOS arm64, ObjC + fishhook
 // fopen() reads of bundle files are redirected to <Documents>/<same relative path> when that file exists.
+// v3.1: relative paths such as "Bully/foo.tex" are now treated as bundle-relative too, so
+//       replacement textures/models go in Documents/Bully/<same name>.
 // Log: Documents/bully_redirect.txt (rewritten each launch)
 //   WANT     = drop path for a file (+ whether the stock loose file exists in the bundle)
 //   REDIRECT = your file was served   TRACE = full call order around any "scripts" open
@@ -74,8 +76,9 @@ static FILE *h_fopen(const char *path, const char *mode) {
     const char *rel = NULL;
     size_t bl = strlen(g_bundle);
     if (bl && strncmp(path, g_bundle, bl) == 0 && path[bl] == '/') rel = path + bl + 1;
+    else if (path[0] != '/') rel = path;             // relative paths like "Bully/foo.tex"
 
-    if (!rel) {                                      // outside the bundle: saves, settings...
+    if (!rel) {                                      // absolute path outside the bundle: saves, settings...
         if (first_time(path)) logline("other   %s (%s)\n", path, mode);
         return real_fopen(path, mode);
     }
@@ -127,7 +130,9 @@ static void init(void) {
     g_log = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     snprintf(p, sizeof p, "%s/BullyOrig", g_docs);
     mkdir(p, 0755);
-    logline("bully_redirect v3 pid=%d\ndocs=%s\nbundle=%s\n", (int)getpid(), g_docs, g_bundle);
+    snprintf(p, sizeof p, "%s/Bully", g_docs);       // drop folder for textures/models: Documents/Bully/<name>
+    mkdir(p, 0755);
+    logline("bully_redirect v3.1 pid=%d\ndocs=%s\nbundle=%s\n", (int)getpid(), g_docs, g_bundle);
 
     struct rebinding rb = { "fopen", (void *)h_fopen, (void **)&real_fopen };
     rebind_symbols(&rb, 1);
