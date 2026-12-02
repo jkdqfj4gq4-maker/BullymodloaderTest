@@ -1,12 +1,16 @@
-// bully_redirect v2 (saved as file_probe.m) - iOS arm64, ObjC + fishhook
+// bully_redirect v3 (saved as file_probe.m) - iOS arm64, ObjC + fishhook
 // fopen() reads of bundle files are redirected to <Documents>/<same relative path> when that file exists.
-// Log: Documents/bully_redirect.txt  -> "WANT" lines = exact path to drop a replacement at.
+// Log: Documents/bully_redirect.txt (rewritten each launch)
+//   WANT     = drop path for a file (+ whether the stock loose file exists in the bundle)
+//   REDIRECT = your file was served   TRACE = full call order around any "scripts" open
 // Buzz x1 = loaded, buzz x2 = first file redirected.
 #import <Foundation/Foundation.h>
 #import <AudioToolbox/AudioToolbox.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#include <strings.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <unistd.h>
@@ -15,24 +19,27 @@
 #include "fishhook.h"
 
 #define SEEN_SLOTS 16384
-#define LOG_MAX_LINES 8000
+#define LOG_MAX_LINES 12000
+#define TRACE_WINDOW 14
 
 static char g_docs[1024], g_bundle[1024];
 static int g_log = -1;
-static atomic_int g_lines, g_buzzed;
+static atomic_int g_lines, g_buzzed, g_trace;
 static _Atomic uint64_t g_seen[SEEN_SLOTS];
 static FILE *(*real_fopen)(const char *, const char *);
 
 static void logline(const char *fmt, ...) {
     if (g_log < 0 || atomic_fetch_add(&g_lines, 1) > LOG_MAX_LINES) return;
+    int e = errno;                                   // never disturb the game's errno
     char b[2600];
     va_list ap; va_start(ap, fmt);
     int n = vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
     if (n > 0) write(g_log, b, (size_t)(n < (int)sizeof b ? n : (int)sizeof b - 1));
+    errno = e;
 }
 
-// returns 1 the first time a string is seen (lock-free hash set), 0 afterwards
+// 1 the first time a string is seen (lock-free hash set), 0 afterwards
 static int first_time(const char *s) {
     uint64_t h = 1469598103934665603ULL;
     for (; *s; s++) { h ^= (unsigned char)*s; h *= 1099511628211ULL; }
@@ -58,11 +65,17 @@ static int is_regular_file(const char *p) {
 static FILE *h_fopen(const char *path, const char *mode) {
     if (!path || !mode) return real_fopen(path, mode);
 
+    // trace window: a "scripts" open arms it, the next TRACE_WINDOW opens are logged in full
+    int hot = strcasestr(path, "scripts") != NULL;
+    if (hot) atomic_store(&g_trace, TRACE_WINDOW);
+    int tr = hot;
+    if (!tr && atomic_load(&g_trace) > 0) { atomic_fetch_sub(&g_trace, 1); tr = 1; }
+
     const char *rel = NULL;
     size_t bl = strlen(g_bundle);
     if (bl && strncmp(path, g_bundle, bl) == 0 && path[bl] == '/') rel = path + bl + 1;
 
-    if (!rel) {                                   // outside the bundle: saves, settings...
+    if (!rel) {                                      // outside the bundle: saves, settings...
         if (first_time(path)) logline("other   %s (%s)\n", path, mode);
         return real_fopen(path, mode);
     }
@@ -83,12 +96,19 @@ static FILE *h_fopen(const char *path, const char *mode) {
             FILE *f = real_fopen(cand, mode);
             if (!f) continue;
             if (first_time(cand)) logline("REDIRECT %s -> %s\n", norm, cand);
+            if (tr) logline("TRACE   %s => REDIRECTED\n", norm);
             if (atomic_exchange(&g_buzzed, 1) == 0) AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
             return f;
         }
     }
-    if (first_time(norm)) logline("WANT    Documents/%s  (%s)\n", norm, mode);
-    return real_fopen(path, mode);
+
+    FILE *f = real_fopen(path, mode);
+    int e = errno;
+    if (first_time(norm))
+        logline("WANT    Documents/%s  (%s) %s\n", norm, mode, f ? "[stock file present]" : "[NOT in bundle]");
+    if (tr) logline("TRACE   %s => %s\n", norm, f ? "stock opened" : "NULL");
+    errno = e;
+    return f;
 }
 
 __attribute__((constructor))
@@ -107,7 +127,7 @@ static void init(void) {
     g_log = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     snprintf(p, sizeof p, "%s/BullyOrig", g_docs);
     mkdir(p, 0755);
-    logline("bully_redirect v2 pid=%d\ndocs=%s\nbundle=%s\n", (int)getpid(), g_docs, g_bundle);
+    logline("bully_redirect v3 pid=%d\ndocs=%s\nbundle=%s\n", (int)getpid(), g_docs, g_bundle);
 
     struct rebinding rb = { "fopen", (void *)h_fopen, (void **)&real_fopen };
     rebind_symbols(&rb, 1);
